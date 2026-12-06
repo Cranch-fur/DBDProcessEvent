@@ -1,4 +1,5 @@
 #include "ProcessEvent.h"
+#include "MinHook.h"
 
 
 
@@ -292,17 +293,30 @@ void ProcessEvent::Init()
 	AppendString = reinterpret_cast<AppendString_t>(imageBase + Offsets::AppendString);
 	void* processEventAddress = reinterpret_cast<void*>(imageBase + Offsets::ProcessEvent);
 
+	/*
+		Only one mod installs its ProcessEvent hook at a time. Each mod has its own MinHook, so two mods hooking
+		at the same moment can both copy the original bytes and the second patch overwrites the first, silently
+		cutting that mod out. One at a time, each hook chains onto the previous one instead.
+		Same mutex name in every DBD mod that hooks ProcessEvent.
+	*/
+	HANDLE hookMutex = CreateMutexW(nullptr, FALSE, L"Local\\DBD_ProcessEventHook");
+	if (hookMutex != nullptr && WaitForSingleObject(hookMutex, 10000) == WAIT_TIMEOUT)
+		printf("[DBDProcessEvent] Another mod held the ProcessEvent hook lock for 10 s, hooking anyway\n");
+
 	MH_STATUS initStatus = MH_Initialize();
-	if (initStatus != MH_OK && initStatus != MH_ERROR_ALREADY_INITIALIZED)
+	bool isHooked = (initStatus == MH_OK || initStatus == MH_ERROR_ALREADY_INITIALIZED) &&
+		MH_CreateHook(processEventAddress, reinterpret_cast<void*>(&hkProcessEvent), reinterpret_cast<void**>(&oProcessEvent)) == MH_OK &&
+		MH_EnableHook(processEventAddress) == MH_OK;
+
+	if (hookMutex != nullptr)
 	{
-		printf("[DBDProcessEvent] MH_Initialize failed\n");
-		return;
+		ReleaseMutex(hookMutex);
+		CloseHandle(hookMutex);
 	}
 
-	if (MH_CreateHook(processEventAddress, reinterpret_cast<void*>(&hkProcessEvent), reinterpret_cast<void**>(&oProcessEvent)) != MH_OK ||
-		MH_EnableHook(processEventAddress) != MH_OK)
+	if (!isHooked)
 	{
-		printf("[DBDProcessEvent] Failed to hook ProcessEvent at 0x%p\n", processEventAddress);
+		printf("[DBDProcessEvent] Failed to hook ProcessEvent at 0x%p (MH_Initialize: %d)\n", processEventAddress, static_cast<int>(initStatus));
 		return;
 	}
 

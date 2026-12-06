@@ -1,11 +1,9 @@
 #pragma once
-#include "Utilities.h"
-#include "MinHook.h"
-#include "UnrealTypes.h"
-#include "Offsets.h"
-
 #include <mutex>
 #include <vector>
+#include "Utilities.h"
+#include "UnrealTypes.h"
+#include "Offsets.h"
 
 
 
